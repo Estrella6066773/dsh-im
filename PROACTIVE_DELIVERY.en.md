@@ -288,6 +288,19 @@ const bots = await ctx.dshIm.listBots();
 ```
 The result contains stable public metadata only; it never includes credentials, platform routes, or target data.
 
+A companion plugin that submits a Session prompt through the Host gateway and sends the final answer to the conversation itself can keep Session sync from mirroring that turn. Register the prompt `requestId` before submitting it; the returned function releases the registration:
+
+```js
+const release = ctx.dshIm.registerSelfDeliveredInput(requestId);
+try {
+  await gateway.invoke({ namespace: 'session', method: 'prompt', args: { request } });
+} finally {
+  release?.();
+}
+```
+
+Registered turns are treated like messenger-owned turns: neither the submitted input nor the model answer is mirrored to bound chats, while turns typed in the DSH Web GUI keep their existing sync behavior.
+
 On failure, the Promise rejects with an Error whose `code` is one of the public error codes below.
 
 ## Send through Connection RPC

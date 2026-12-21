@@ -288,6 +288,19 @@ const bots = await ctx.dshIm.listBots();
 ```
 返回值只包含稳定的公开元数据，不包含凭据、平台路由或目标内容。
 
+同 Host 插件通过 Host 网关提交 Session prompt，并由自己把最终回答发回会话时，可以阻止会话同步把该回合镜像到聊天。提交前登记 prompt 的 `requestId`，返回的函数用于提前释放登记：
+
+```js
+const release = ctx.dshIm.registerSelfDeliveredInput(requestId);
+try {
+  await gateway.invoke({ namespace: 'session', method: 'prompt', args: { request } });
+} finally {
+  release?.();
+}
+```
+
+已登记的回合按「聊天侧自行投递」处理：提交的输入和模型回答都不会镜像到绑定的聊天；在 DSH Web 界面手打的回合保持原有同步行为。
+
 调用失败时 Promise 会拒绝，`error.code` 使用本文后面的公共错误码。
 
 ## 通过 Connection RPC 发送

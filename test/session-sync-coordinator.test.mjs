@@ -5,6 +5,7 @@ import {
   HarnessClient,
   consumeDshImInputOrigin,
   isDshImInputOrigin,
+  registerDshImInputOrigin,
 } from '../src/channels/shared/harness-client.mjs';
 import {
   classifyTurnInput,
@@ -587,6 +588,34 @@ test('an installed coordinator never mirrors a messenger turn a channel also obs
     installed.close();
     await prompt.asking.catch(() => {});
   }
+});
+
+test('a companion plugin prompt registered as self-delivered is never mirrored', async () => {
+  const scope = {};
+  const rpcId = 'qq-group-listener-companion';
+  const release = registerDshImInputOrigin(scope, rpcId);
+  assert.equal(isDshImInputOrigin(scope, rpcId), true);
+
+  const sends = [];
+  const ctx = hostContext();
+  const installed = installSessionSyncCoordinator(ctx, deliveryService(sends), {
+    inputScope: scope,
+    loadSettings: settings({ mirrorUserInput: true, deliverModelAnswers: true, inputIcon: '👤', modelIcon: '🤖' }),
+  });
+  for (const event of [
+    turnStart(),
+    userMessage('internal judgment prompt', { kind: 'user', rpcId }),
+    assistantMessage(0, '{"pass":false,"content":""}'),
+    turnEnd(),
+  ]) {
+    ctx.emit({ id: 'session-companion' }, event);
+  }
+  await installed.whenIdle();
+
+  assert.deepEqual(sends, []);
+  release();
+  assert.equal(isDshImInputOrigin(scope, rpcId), false);
+  installed.close();
 });
 
 test('a bot with configured targets delivers through the target path, never the binding', async () => {

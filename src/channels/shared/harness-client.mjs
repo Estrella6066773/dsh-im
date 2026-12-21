@@ -188,6 +188,20 @@ export function isDshImInputOrigin(scope, rpcId) {
   return origins.has(rpcId);
 }
 
+/**
+ * Mark a prompt id as chat-delivered input owned by a companion plugin.
+ *
+ * A plugin that submits a Session prompt on behalf of a conversation sends the
+ * final answer to that conversation itself, so Session sync must treat the
+ * turn like a messenger-owned turn and never mirror its input or answer back.
+ * Returns a disposer that releases the registration early.
+ */
+export function registerDshImInputOrigin(scope, rpcId) {
+  if (!scope || !['object', 'function', 'string'].includes(typeof scope)
+    || typeof rpcId !== 'string' || !rpcId) return () => {};
+  return registerImInputOrigin(interactionRegistry(scope), rpcId);
+}
+
 // A Host RPC may not accept cancellation itself. Bound the caller's wait
 // without retrying an operation that the Host may already have accepted.
 function callWithSignal(call, signal) {

@@ -34,6 +34,7 @@ import { sessionChannelProjection } from './session-channel-projection.mjs';
 import { installUpdateRpc } from './update-rpc.mjs';
 import { installChannelListRpc } from './channel-list-rpc.mjs';
 import { rootScope } from './root-scope.mjs';
+import { registerDshImInputOrigin } from '../../src/channels/shared/harness-client.mjs';
 
 export const name = 'dsh-im-host';
 export const inject = [
@@ -170,6 +171,10 @@ export function createImHostPlugin(internals = {}) {
           listTargets: async (botId) => (await deliveryService.listTargets(botId)).targets,
           createTarget: (botId, target) => deliveryService.createTarget(botId, target),
           listBots: () => deliveryService.listBots(),
+          // A companion plugin that submits a Session prompt and delivers the
+          // answer to the conversation itself registers that prompt id here so
+          // Session sync treats the turn as messenger-owned and mirrors nothing.
+          registerSelfDeliveredInput: (rpcId) => registerDshImInputOrigin(rootScope(ctx), rpcId),
         }));
       }
       const activate = async (readyCtx) => {
