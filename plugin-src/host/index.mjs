@@ -1,4 +1,4 @@
-import { installGroupHistoryTools } from '../../src/channels/shared/group-history-access.mjs';
+import { groupHistoryAccess, installGroupHistoryTools } from '../../src/channels/shared/group-history-access.mjs';
 import { apply as applyDingtalk } from './channels/dingtalk/index.mjs';
 import { apply as applyDiscord } from './channels/discord/index.mjs';
 import { apply as applyOffice } from './channels/office/index.mjs';
@@ -19,6 +19,8 @@ import { installHostLanguageRpc } from './host-language-rpc.mjs';
 import { installDeliveryRpc } from './delivery-rpc.mjs';
 import { installDeliveryHttp } from './delivery-http.mjs';
 import { createDeliveryService } from './delivery-service.mjs';
+import { getGroupHistoryStore } from './group-history-runtime.mjs';
+import { createGroupMemberService } from './member-profiles.mjs';
 import { createDsBotClient } from './ds-bot-client.mjs';
 import { installDsBotQuestionSync } from './ds-bot-question-sync.mjs';
 import { installDsBotNoticeSync } from './ds-bot-notice-sync.mjs';
@@ -114,6 +116,8 @@ export function createImHostPlugin(internals = {}) {
         .map(([channel]) => channel)
         .filter((channel) => channel !== 'office'
           && config[channel]?.harnessBaseUrl !== undefined);
+      const groupHistory = () => getGroupHistoryStore(ctx, config);
+      const groupMembers = createGroupMemberService(groupHistory);
       const deliveryService = makeDeliveryService({
         unavailableSessionSyncChannels: unavailableSessionSyncChannels.map((channel) => channel === 'wecomApp' ? 'wecom-app' : channel),
         dsBot: createDsBotClient(ctx),
@@ -175,6 +179,22 @@ export function createImHostPlugin(internals = {}) {
           // answer to the conversation itself registers that prompt id here so
           // Session sync treats the turn as messenger-owned and mirrors nothing.
           registerSelfDeliveredInput: (rpcId) => registerDshImInputOrigin(rootScope(ctx), rpcId),
+          // Group member profiles are keyed by the platform chat that archived
+          // messages, so callers pass { channel, chatId, scope? }.
+          listGroupMembers: (ref, options) => groupMembers.listGroupMembers(ref, options),
+          getGroupMember: (ref, memberId) => groupMembers.getGroupMember(ref, memberId),
+          resolveMemberNames: (ref, memberIds) => groupMembers.resolveMemberNames(ref, memberIds),
+          annotateGroupMember: (ref, memberId, patch) => groupMembers.annotateGroupMember(ref, memberId, patch),
+          // A companion plugin that submits a group's Session prompt itself
+          // (instead of using an IM channel runtime) opens archive and member
+          // tool access for that exact rpcId, then closes it when the turn ends.
+          openGroupHistoryAccess: async (sessionId, rpcId, ref) => {
+            if (typeof sessionId !== 'string' || !sessionId.trim()
+              || typeof rpcId !== 'string' || !rpcId.trim()) return null;
+            const resolved = await groupMembers.resolveGroup(ref);
+            if (!resolved) return null;
+            return groupHistoryAccess.open(sessionId.trim(), rpcId.trim(), resolved);
+          },
         }));
       }
       const activate = async (readyCtx) => {
@@ -225,7 +245,11 @@ export function createImHostPlugin(internals = {}) {
       ? ctx.logger(name)
       : (ctx?.logger ?? console);
     try {
-      startInjectedContext(ctx, { logger });
+      startInjectedContext(ctx, {
+        logger,
+        members: () => getGroupHistoryStore(ctx, config),
+        resolveChat: (sessionId) => deliveryService.describeConversation(sessionId),
+      });
     } catch (error) {
       logger.error?.('[dsh-im] failed to activate injected-context pairing; prompts keep the inline prefix', error);
     }

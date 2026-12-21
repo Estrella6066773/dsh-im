@@ -12,9 +12,31 @@ export function groupHistoryAttachments(message) {
   return attachments;
 }
 
+/**
+ * Mention evidence the platform delivered alongside one message. Only ids with
+ * a display name are useful for member aliases; bot self-mentions are skipped.
+ */
+export function groupHistoryMentions(message) {
+  const mentions = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(message?.mentions) ? message.mentions : []) {
+    if (!raw || typeof raw !== 'object' || raw.is_you === true) continue;
+    const id = [raw.id, raw.member_openid, raw.user_openid, raw.open_id, raw.user_id]
+      .find((value) => typeof value === 'string' && value.trim());
+    const name = [raw.nickname, raw.username, raw.name, raw.user_name]
+      .find((value) => typeof value === 'string' && value.trim());
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    mentions.push({ id: id.slice(0, 512), name: name.slice(0, 256).trim() });
+    if (mentions.length >= 100) break;
+  }
+  return mentions;
+}
+
 export function groupHistoryEntry(channel, raw, message, { scope = '', groupName } = {}) {
   const common = { channel, scope, groupName, senderId: message.senderId,
-    senderName: message.contextSource?.()?.senderName, attachments: groupHistoryAttachments(message) };
+    senderName: message.contextSource?.()?.senderName, attachments: groupHistoryAttachments(message),
+    mentions: groupHistoryMentions(message) };
   if (channel === 'whatsapp') return { ...common, groupId: raw.key?.remoteJid,
     messageId: raw.key?.id, sentAt: Number(raw.messageTimestamp) * 1000, text: message.content,
     type: message.files?.length ? 'file' : message.images?.length ? 'image' : 'text' };
@@ -46,6 +68,7 @@ export async function captureGroupHistory(store, message, entry, { logger = cons
       senderId: entry.senderId ?? message.senderId,
       text: entry.text ?? message.content ?? '',
       attachments: entry.attachments ?? groupHistoryAttachments(message),
+      mentions: entry.mentions ?? groupHistoryMentions(message),
     });
     // A context is a live service reference, not a model-controlled group selector.
     if (context) message.groupHistory = context;

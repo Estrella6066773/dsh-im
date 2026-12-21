@@ -1,4 +1,4 @@
-import { captureGroupHistory } from '../shared/group-history.mjs';
+import { captureGroupHistory, groupHistoryMentions } from '../shared/group-history.mjs';
 import { SESSION_NAV_HELP_LINES } from '../shared/command-catalog.mjs';
 import { BusyMessageDispatcher, canAutomaticallySteer } from '../shared/busy-message-dispatcher.mjs';
 import { isPermissionCommand, runPermissionCommand } from '../shared/permission-command.mjs';
@@ -653,6 +653,7 @@ export class QqHarnessBridge {
       messageId: message.messageId, sentAt: message.timestamp, senderName: message.senderName,
       text: message.raw?.content ?? message.content ?? '',
       type: message.attachments?.length ? 'file' : 'text',
+      mentions: groupHistoryMentions(message),
       capability: '仅保存实际投递的消息；未 @ 能力及跨应用群身份尚需验证，当前按应用来源隔离。',
     }, { logger: this.#logger })
       .then(() => { message.groupHistory = normalized.groupHistory; return this.#accept(message); });

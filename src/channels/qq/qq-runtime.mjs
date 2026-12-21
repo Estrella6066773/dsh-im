@@ -9,6 +9,7 @@ import { t } from '../shared/i18n.mjs';
 import { evaluateInboundAccess } from '../shared/inbound-access.mjs';
 import { createQqBridgeStatus, QqHarnessBridge } from './qq-bridge.mjs';
 import { isQqMessageAddressed, normalizeQqMentions } from './qq-mention.mjs';
+import { captureGroupHistory, groupHistoryMentions } from '../shared/group-history.mjs';
 import { sendMarkdownReply } from './markdown-reply.mjs';
 
 // The fifth refused IDENTIFY requires an explicit reconnect. A socket opening
@@ -101,6 +102,34 @@ export class QqRuntime {
 
   get status() {
     return structuredClone(this.#status);
+  }
+
+  /**
+   * Exclusive mode bypasses the native bridge, so archive group messages here
+   * before handing them to the external consumer. This keeps group history,
+   * member profiles and the member tools warm in both QQ modes. Failures never
+   * block delivery to the consumer.
+   */
+  async #captureExternalGroupHistory(message) {
+    if (!this.#groupHistory || message?.kind !== 'group' || message?.senderIsBot === true) return;
+    try {
+      const messageId = typeof message.messageId === 'string' ? message.messageId : '';
+      const senderId = typeof message.senderId === 'string' ? message.senderId : '';
+      const groupId = typeof message.groupOpenid === 'string' ? message.groupOpenid : '';
+      const appId = typeof this.#config?.appId === 'string' ? this.#config.appId : '';
+      if (!messageId || !senderId || !groupId || !appId) return;
+      const text = typeof message.raw?.content === 'string'
+        ? message.raw.content : (typeof message.content === 'string' ? message.content : '');
+      await captureGroupHistory(this.#groupHistory, { kind: 'group', senderId }, {
+        channel: 'qq', scope: `app:${appId}`, groupId, messageId,
+        sentAt: message.timestamp, senderId, senderName: message.senderName,
+        text, type: message.attachments?.length ? 'file' : 'text',
+        mentions: groupHistoryMentions(message),
+        capability: '仅保存实际投递的消息；未 @ 能力及跨应用群身份尚需验证，当前按应用来源隔离。',
+      }, { logger: this.#logger });
+    } catch (error) {
+      this.#logger?.warn?.('[dsh-im:qq] exclusive group history capture failed:', error?.message ?? error);
+    }
   }
 
   async sendConnectionTest(text) {
@@ -348,7 +377,9 @@ export class QqRuntime {
         if (typeof this.#acceptExternal !== 'function') {
           throw Object.assign(new Error('consumer-unavailable'), { code: 'consumer-unavailable' });
         }
-        const task = Promise.resolve().then(() => this.#acceptExternal(message, { signal: controller.signal }));
+        const task = Promise.resolve()
+          .then(() => this.#captureExternalGroupHistory(message))
+          .then(() => this.#acceptExternal(message, { signal: controller.signal }));
         return task.catch((error) => {
           if (controller.signal.aborted) return;
           this.#logger.error?.(

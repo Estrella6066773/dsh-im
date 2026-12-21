@@ -45,6 +45,16 @@
 
 ---
 
+> [!WARNING]
+> **本仓库是私人使用的 `dsh-im` 分支，定位为「私人使用的仿真群友」。**
+>
+> - 本分支不是上游官方版本，与上游作者无关；问题与功能需求请勿向上游反馈。下方安装说明中的 `@xmanrui/dsh-im` 指向上游发布包，不是本分支。
+> - **本分支会收集交互对象的信息。** 启用群聊后，插件会在本机保存群消息与群文件，并为群内成员建立档案：平台成员标识、当前昵称与曾用名、发言/被提及次数、首次与最近出现时间，以及模型写入的成员备注和标签。普通群成员即使没有直接与机器人对话，只要消息被机器人收到，也会进入记录与档案。
+> - 数据默认保存在本机 `<DSH_HOME>/integrations/dsh-im/`。群消息与群文件按保留天数清理，**成员档案与备注不会随消息过期删除**。生成回复或调用工具时，相关成员资料和群消息片段会发送给你配置的模型服务商。
+> - **建议只在私密、成员可信且知情同意的小群中使用。** 不建议在公开群、工作群或含敏感信息的群聊中启用；使用前请向群内成员说明信息收集方式并取得同意。
+>
+> 详见 [私人使用与信息收集声明](docs/private-use.md)。
+
 ## ❤️ 赞助商
 
 <table width="100%">
@@ -93,7 +103,9 @@
 
 ## 简介
 
-通过扫码、App Manifest 或已有机器人凭据把 IM 机器人接入 DeepSeek Harness，并让本机 Harness 主动连接公网 AI Office。一个插件、一个设置入口，统一管理内置 IM 渠道和 AI Office Connector。**每个 IM 渠道都支持接入多个机器人**，各机器人的连接状态、工作区、模型和会话绑定彼此独立；iMessage 是本机 Messages.app 身份接入的例外，详见[iMessage 渠道说明](docs/imessage.md)。
+本分支把 DeepSeek Harness 的 IM 机器人定位为**私人使用的仿真群友**：适合在私密群聊中让机器人记住群友、延续话题，以更接近群友的方式参与交流。它会收集交互对象的信息，建议仅在成员知情同意的私密群聊中使用，详见[私人使用与信息收集声明](docs/private-use.md)。
+
+上游项目通过扫码、App Manifest 或已有机器人凭据把 IM 机器人接入 DeepSeek Harness，并让本机 Harness 主动连接公网 AI Office。一个插件、一个设置入口，统一管理内置 IM 渠道和 AI Office Connector。**每个 IM 渠道都支持接入多个机器人**，各机器人的连接状态、工作区、模型和会话绑定彼此独立；iMessage 是本机 Messages.app 身份接入的例外，详见[iMessage 渠道说明](docs/imessage.md)。
 
 Connect IM bots to DeepSeek Harness by scanning a QR code, using an App Manifest, or entering existing bot credentials, and let the local Harness connect outward to a public AI Office. One plugin and one settings entry manage the built-in IM channels and the AI Office Connector.
 

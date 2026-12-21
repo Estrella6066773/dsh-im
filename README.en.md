@@ -44,6 +44,16 @@
 
 ---
 
+> [!WARNING]
+> **This repository is a private-use fork of `dsh-im`, positioned as a "private simulated group friend" (仿真群友).**
+>
+> - This fork is not an official upstream release and is not affiliated with the upstream author. Please do not report issues or feature requests upstream. The `@xmanrui/dsh-im` install instructions below refer to the upstream package, not this fork.
+> - **This fork collects information about people it interacts with.** When group chat is enabled, the plugin stores group messages and files locally and builds member profiles: platform member IDs, current nicknames and former names, message/mention counts, first and last seen times, plus model-written member remarks and tags. Ordinary members who never talk to the bot directly are included whenever the bot receives their messages.
+> - Data is stored locally under `<DSH_HOME>/integrations/dsh-im/`. Group messages and files expire according to the retention setting, but **member profiles and remarks are not deleted when messages expire**. When generating replies or calling tools, relevant member profiles and message excerpts are sent to the model provider you configured.
+> - **Use only in private, small group chats where members trust you and have given informed consent.** Do not enable it in public groups, work groups, or chats containing sensitive information. Tell group members what is collected and obtain their consent before enabling it.
+>
+> See the [private use and information collection notice](docs/private-use.en.md).
+
 ## ❤️ Sponsors
 
 <table width="100%">
@@ -92,7 +102,9 @@
 
 ## Introduction
 
-Connect IM bots to DeepSeek Harness by scanning a QR code, using an App Manifest, or entering existing bot credentials, and let the local Harness connect outward to a public AI Office. One plugin and one settings entry manage the built-in IM channels and the AI Office Connector. iMessage uses one native Messages.app identity per macOS user account; see the [iMessage channel notes](docs/imessage.md).
+This fork positions DeepSeek Harness IM bots as a **private simulated group friend**: a bot that remembers group members and keeps up with topics in private chats. It collects information about the people it interacts with and should only be used in private group chats with informed consent; see the [private use and information collection notice](docs/private-use.en.md).
+
+The upstream project connects IM bots to DeepSeek Harness by scanning a QR code, using an App Manifest, or entering existing bot credentials, and lets the local Harness connect outward to a public AI Office. One plugin and one settings entry manage the built-in IM channels and the AI Office Connector. iMessage uses one native Messages.app identity per macOS user account; see the [iMessage channel notes](docs/imessage.md).
 
 ## Interface
 

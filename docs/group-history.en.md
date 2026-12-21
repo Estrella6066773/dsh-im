@@ -117,6 +117,8 @@ Downloads use the authorized Bot Token. External cloud files and inaccessible li
 
 The current SDK handles both ordinary and mentioned group messages, subject to platform delivery and authorization; see [Tencent's official SDK](https://github.com/tencent-connect/qqbot-nodejs). **QQ archives are currently isolated by app: different QQ apps do not automatically share records for the same physical group.**
 
+> This fork builds member profiles from the group archive and attaches the sender's profile to the model context before replying. Read the [private use and information collection notice](private-use.en.md) before enabling it, and use it only in private group chats with informed consent.
+
 ## Retention and storage
 
 Open **DSH Settings → IM Bots → gear icon, General settings → General → Group chat retention (days)**. This is the plugin's global settings page, separate from the General tab on an individual bot card.
@@ -131,11 +133,20 @@ Data is stored on the machine running DSH:
 ```text
 <DSH_HOME>/integrations/dsh-im/
   general-settings.json    # Retention; created when settings are first saved
-  group-history.sqlite    # Groups, messages, and attachment metadata
+  group-history.sqlite    # Groups, messages, attachment metadata, member profiles, and remarks
   group-files/            # Downloaded original group files
 ```
 
 Without a custom data directory, `DSH_HOME` defaults to `~/.dsh`. Each message has its own database row, including group identity, platform message ID, sender, timestamp, text, and attachment references. File contents live in `group-files/`, outside SQLite.
+
+### Member profiles and remarks
+
+This fork maintains member profiles as group messages are captured. Profiles record the sender and mentioned members' platform member IDs, latest nicknames and former names, message/mention counts, and first/last seen times. The model can also write remarks and tags with `dsh_im_member_note`:
+
+- The model can look up members by nickname, alias, remark, or member ID with `dsh_im_group_members` and store short remarks or tags with `dsh_im_member_note`.
+- Before replying, the plugin appends the sender's member profile block after the source context and includes the latest names of mentioned members.
+- Member profiles and remarks live in the same `group-history.sqlite` but are **not deleted when messages expire**; they remain until removed manually.
+- Ordinary group members are included whenever the bot receives their messages, even if they never talk to the bot directly.
 
 Records belong to the group independently of bots, AI Sessions, and workspaces. Bots using the same group identity and DSH data directory can read the same records. Changing Sessions/workspaces or deleting one bot does not delete the group archive. QQ app isolation and Discord thread isolation still apply; there is no automatic synchronization between machines.
 

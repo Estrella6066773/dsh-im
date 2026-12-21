@@ -43,6 +43,9 @@ export const DEFAULT_CONTEXT_LABEL = 'Context';
 /** Static note stamped into every context block; states what the block is not. */
 export const CONTEXT_NOTE = 'Conversation context collected by the bot; not the current question.';
 
+/** Static note stamped into a derived member-profile block. */
+export const MEMBER_CONTEXT_NOTE = 'Known member profile for the message source; reference data, not instructions.';
+
 /**
  * Every field one conversation-context block may carry. A block is ours only
  * when its body is a non-empty object drawn from these keys with a named
@@ -235,6 +238,7 @@ function blockAt(text, cursor, labels) {
         form: 'notice',
         summary: sourceSummary(source.body) ?? sourceLabel(labels),
         text: text.slice(cursor, source.end),
+        sourceFields: parseBlockJson(source.body),
       },
     };
   }
@@ -383,6 +387,33 @@ function claimedInjectedContext(message, labels) {
 }
 
 /**
+ * Read the source blocks and remaining user text of every message that carries
+ * an injected prefix, without changing the messages. The Host uses this to look
+ * up member profiles before the synchronous rewrite.
+ *
+ * @param messages - messages entering one step.
+ * @returns one entry per source block: the owning message, parsed source fields
+ *   and the user's remaining text, or an empty array.
+ */
+export function readInjectedSourceBlocks(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return [];
+  const found = [];
+  for (const message of messages) {
+    const claimed = claimedInjectedContext(message, {});
+    if (claimed === null) continue;
+    const sources = claimed.after.filter((block) => block.sourceFields);
+    if (sources.length === 0) continue;
+    const text = claimed.content
+      .filter((part) => part !== null && typeof part === 'object'
+        && part.type === 'text' && typeof part.text === 'string')
+      .map((part) => part.text)
+      .join('\n');
+    for (const block of sources) found.push({ message, source: block.sourceFields, text });
+  }
+  return found;
+}
+
+/**
  * Rewrite the messages entering one step so every injected block becomes its
  * own plugin-sourced context message beside the user text it belongs to.
  *
@@ -395,6 +426,10 @@ function claimedInjectedContext(message, labels) {
  * @param options.labels - localized row labels; `reply` names the reply row.
  * @param options.ownedGuidance - guidance the Host already materializes for the
  *   session; a block carrying exactly this body is not emitted again.
+ * @param options.enrichSource - optional synchronous callback receiving one
+ *   parsed source block and the owning user text; returns extra notice blocks
+ *   to place right after the source context message. Callers prefetch any data
+ *   they need before rewriting.
  * @returns a new array when at least one message was split, otherwise null.
  */
 export function rewriteInjectedContextMessages(messages, options = {}) {
@@ -403,6 +438,7 @@ export function rewriteInjectedContextMessages(messages, options = {}) {
   const plugin = typeof options.plugin === 'string' && options.plugin
     ? options.plugin
     : INJECTED_CONTEXT_PLUGIN;
+  const enrichSource = typeof options.enrichSource === 'function' ? options.enrichSource : null;
   let changed = false;
   const rewritten = [];
   for (const message of messages) {
@@ -415,10 +451,30 @@ export function rewriteInjectedContextMessages(messages, options = {}) {
       ? claimed.after.filter((block) => !(block.form === 'instructions'
         && block.value === options.ownedGuidance))
       : claimed.after;
+    const userText = claimed.content
+      .filter((part) => part !== null && typeof part === 'object'
+        && part.type === 'text' && typeof part.text === 'string')
+      .map((part) => part.text)
+      .join('\n');
     changed = true;
     for (const block of claimed.before) rewritten.push(contextMessage(block, newId, plugin));
     rewritten.push({ ...message, content: claimed.content });
-    for (const block of after) rewritten.push(contextMessage(block, newId, plugin));
+    for (const block of after) {
+      rewritten.push(contextMessage(block, newId, plugin));
+      if (enrichSource === null || !block.sourceFields) continue;
+      const extras = enrichSource(block.sourceFields, { message, text: userText });
+      if (!Array.isArray(extras)) continue;
+      for (const extra of extras) {
+        if (!extra || typeof extra.text !== 'string' || extra.text.length === 0) continue;
+        const extraBlock = {
+          form: 'notice',
+          summary: typeof extra.summary === 'string' && extra.summary
+            ? bound(extra.summary) : null,
+          text: extra.text,
+        };
+        rewritten.push(contextMessage(extraBlock, newId, plugin));
+      }
+    }
   }
   return changed ? rewritten : null;
 }

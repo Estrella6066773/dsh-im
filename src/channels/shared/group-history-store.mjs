@@ -37,6 +37,48 @@ function attachmentView(row) {
     sizeBytes: row.size_bytes, status: row.status, error: row.last_error || null };
 }
 
+const MEMBER_NAME_MAX = 256;
+const MEMBER_REMARK_MAX = 200;
+const MEMBER_TAGS_MAX = 10;
+const MEMBER_TAG_MAX = 32;
+const MEMBER_MENTIONS_MAX = 100;
+const MEMBER_QUERY_MAX = 100;
+
+/** Display names are single-line text; control characters would break the prompt rows. */
+function memberName(value) {
+  return text(value, MEMBER_NAME_MAX).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function memberTags(value) {
+  if (typeof value !== 'string') return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((tag) => typeof tag === 'string' && tag) : [];
+  } catch {
+    return [];
+  }
+}
+function isoTime(ms) {
+  try {
+    return new Date(ms).toISOString();
+  } catch {
+    return new Date(0).toISOString();
+  }
+}
+function memberView(row, names) {
+  const latest = row.latest_name || row.member_id;
+  return {
+    memberId: row.member_id,
+    name: latest,
+    aliases: names.map((entry) => entry.name).filter((name) => name && name !== latest),
+    messageCount: Number(row.message_count) || 0,
+    mentionCount: Number(row.mention_count) || 0,
+    firstSeenAt: isoTime(row.first_seen_at),
+    lastSeenAt: isoTime(row.last_seen_at),
+    remark: row.remark || '',
+    tags: memberTags(row.tags_json),
+  };
+}
+
 /** A single group-owned archive. Bot credentials and AI session ownership never enter this database. */
 export class GroupHistoryStore {
   #root;
@@ -101,7 +143,19 @@ export class GroupHistoryStore {
         id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
         source_attachment_key TEXT NOT NULL, name TEXT NOT NULL, mime_type TEXT NOT NULL,
         size_bytes INTEGER, relative_path TEXT, status TEXT NOT NULL, last_error TEXT NOT NULL DEFAULT '',
-        UNIQUE(message_id, source_attachment_key));`);
+        UNIQUE(message_id, source_attachment_key));
+      CREATE TABLE IF NOT EXISTS group_members (
+        id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        member_id TEXT NOT NULL, latest_name TEXT NOT NULL DEFAULT '',
+        message_count INTEGER NOT NULL DEFAULT 0, mention_count INTEGER NOT NULL DEFAULT 0,
+        first_seen_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL,
+        remark TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]',
+        UNIQUE(group_id, member_id));
+      CREATE INDEX IF NOT EXISTS group_members_group_last ON group_members(group_id, last_seen_at);
+      CREATE TABLE IF NOT EXISTS group_member_names (
+        member_row_id TEXT NOT NULL REFERENCES group_members(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, first_seen_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL,
+        PRIMARY KEY (member_row_id, name));`);
     this.#db.prepare("UPDATE attachments SET status = 'unavailable', last_error = ? WHERE status = 'pending'")
       .run('下载被重启中断，原文件尚未保存。');
     // Only our fixed-depth partial files are removed; ready files remain untouched.
@@ -129,6 +183,65 @@ export class GroupHistoryStore {
   }
 
   #warn(error) { this.#logger.warn?.('[dsh-im] group history:', error?.message ?? 'operation failed'); }
+
+  /**
+   * Upsert the sender and any mentioned members on every captured group
+   * message. Mention names also become aliases so `<@id>` can be rendered as a
+   * person without waiting for them to speak. Profiles outlive message
+   * retention; only the messages/attachments sweep is time-bounded.
+   */
+  #rememberMember(groupId, entry, counted, at) {
+    const senderId = text(entry.senderId);
+    if (!senderId) return;
+    const senderName = memberName(entry.senderName);
+    this.#upsertMember(groupId, { memberId: senderId, name: senderName, at, countMessage: counted, countMention: false });
+    const mentions = Array.isArray(entry.mentions) ? entry.mentions.slice(0, MEMBER_MENTIONS_MAX) : [];
+    const seen = new Set([senderId]);
+    for (const mention of mentions) {
+      if (!mention || typeof mention !== 'object') continue;
+      const id = text(mention.id);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const name = memberName(mention.name);
+      if (!name) continue;
+      this.#upsertMember(groupId, { memberId: id, name, at, countMessage: false, countMention: counted });
+    }
+  }
+
+  #upsertMember(groupId, { memberId, name, at, countMessage, countMention }) {
+    const existing = this.#db.prepare('SELECT * FROM group_members WHERE group_id = ? AND member_id = ?').get(groupId, memberId);
+    let row;
+    if (!existing) {
+      const id = randomUUID();
+      this.#db.prepare(`INSERT INTO group_members(id, group_id, member_id, latest_name, message_count, mention_count, first_seen_at, last_seen_at)
+        VALUES(?,?,?,?,?,?,?,?)`)
+        .run(id, groupId, memberId, name || memberId, countMessage ? 1 : 0, countMention ? 1 : 0, at, at);
+      row = this.#db.prepare('SELECT * FROM group_members WHERE id = ?').get(id);
+    } else {
+      this.#db.prepare(`UPDATE group_members SET latest_name = ?, message_count = message_count + ?,
+        mention_count = mention_count + ?, first_seen_at = MIN(first_seen_at, ?), last_seen_at = MAX(last_seen_at, ?) WHERE id = ?`)
+        .run(name || existing.latest_name, countMessage ? 1 : 0, countMention ? 1 : 0, at, at, existing.id);
+      row = existing;
+    }
+    if (name) {
+      this.#db.prepare(`INSERT INTO group_member_names(member_row_id, name, first_seen_at, last_seen_at)
+        VALUES(?,?,?,?) ON CONFLICT(member_row_id, name) DO UPDATE SET
+        first_seen_at = MIN(first_seen_at, excluded.first_seen_at),
+        last_seen_at = MAX(last_seen_at, excluded.last_seen_at)`)
+        .run(row.id, name, at, at);
+    }
+  }
+
+  #memberNames(rowId) {
+    return this.#db.prepare(`SELECT name, first_seen_at, last_seen_at FROM group_member_names
+      WHERE member_row_id = ? ORDER BY last_seen_at DESC, name ASC`).all(rowId);
+  }
+
+  #groupRow(groupId) {
+    const row = this.#db.prepare('SELECT * FROM groups WHERE id = ?').get(text(groupId));
+    if (!row) throw invalid('当前群没有已保存记录。');
+    return row;
+  }
 
   async settings() {
     await this.ready();
@@ -184,10 +297,11 @@ export class GroupHistoryStore {
     this.#db.exec('BEGIN');
     const queued = [];
     try {
-      this.#db.prepare(`INSERT INTO messages(id,group_id,platform_message_id,sender_id,sender_name,sent_at,received_at,type,text,thread_id,reply_to_message_id)
+      const inserted = this.#db.prepare(`INSERT INTO messages(id,group_id,platform_message_id,sender_id,sender_name,sent_at,received_at,type,text,thread_id,reply_to_message_id)
         VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(group_id,platform_message_id) DO NOTHING`)
         .run(randomUUID(), group.id, messageId, text(entry.senderId), text(entry.senderName), sentAt, now,
           text(entry.type) || 'text', typeof entry.text === 'string' ? entry.text : '', text(entry.threadId) || null, text(entry.replyToMessageId, 2048) || null);
+      this.#rememberMember(group.id, entry, Number(inserted.changes) > 0, sentAt);
       const message = this.#db.prepare('SELECT id FROM messages WHERE group_id = ? AND platform_message_id = ?').get(group.id, messageId);
       // Repeated delivery may carry metadata missing from the first event.
       for (const [index, source] of (entry.attachments ?? []).entries()) {
@@ -318,6 +432,106 @@ export class GroupHistoryStore {
       recordingStartedAt: group.recording_started_at, from: lower, to: upper, items,
       nextCursor: last && rows.length > items.length ? Buffer.from(JSON.stringify({ groupId, kind, time: last.sent_at, id: last.id })).toString('base64url') : null,
       coverage: 'Only messages actually received by this plugin; not complete platform history.' };
+  }
+
+  /** Resolve one platform chat to the group context tools and prompts use. */
+  async resolveGroup({ channel, chatId, scope } = {}) {
+    await this.ready();
+    const channelName = text(channel, 32).trim();
+    const chat = text(chatId).trim();
+    if (!channelName || !chat) return null;
+    const scoped = text(scope, 256).trim();
+    const row = scoped
+      ? this.#db.prepare(`SELECT id FROM groups WHERE channel = ? AND platform_scope = ?
+          AND UPPER(platform_group_id) = UPPER(?) LIMIT 1`).get(channelName, scoped, chat)
+      : this.#db.prepare(`SELECT id FROM groups WHERE channel = ? AND UPPER(platform_group_id) = UPPER(?)
+          ORDER BY coalesce(last_received_at, 0) DESC, rowid DESC LIMIT 1`).get(channelName, chat);
+    return row ? Object.freeze({ store: this, groupId: row.id }) : null;
+  }
+
+  /** Search or list known members of one group, most recently active first. */
+  async members(groupId, { query = '', memberId, limit = 30 } = {}) {
+    await this.ready();
+    const group = this.#groupRow(groupId);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw invalid('成员查询条数必须为 1–100。');
+    const term = text(query, MEMBER_QUERY_MAX).trim();
+    const exact = text(memberId).trim();
+    const rows = exact
+      ? this.#db.prepare(`SELECT * FROM group_members WHERE group_id = ? AND member_id = ?
+          ORDER BY last_seen_at DESC, message_count DESC, member_id LIMIT ?`).all(group.id, exact, limit)
+      : term
+        ? this.#db.prepare(`SELECT m.* FROM group_members m WHERE m.group_id = ?
+            AND (INSTR(LOWER(m.member_id), LOWER(?)) > 0 OR INSTR(LOWER(m.latest_name), LOWER(?)) > 0
+              OR INSTR(LOWER(m.remark), LOWER(?)) > 0
+              OR EXISTS (SELECT 1 FROM group_member_names n WHERE n.member_row_id = m.id
+                AND INSTR(LOWER(n.name), LOWER(?)) > 0))
+            ORDER BY m.last_seen_at DESC, m.message_count DESC, m.member_id LIMIT ?`)
+            .all(group.id, term, term, term, term, limit)
+        : this.#db.prepare(`SELECT * FROM group_members WHERE group_id = ?
+            ORDER BY last_seen_at DESC, message_count DESC, member_id LIMIT ?`).all(group.id, limit);
+    const total = Number(this.#db.prepare('SELECT COUNT(*) AS count FROM group_members WHERE group_id = ?')
+      .get(group.id)?.count) || 0;
+    return {
+      groupName: group.name || group.platform_group_id,
+      total,
+      members: rows.map((row) => memberView(row, this.#memberNames(row.id))),
+    };
+  }
+
+  /** One member profile, or null when that id has never been seen in the group. */
+  async memberProfile(groupId, memberId) {
+    await this.ready();
+    const group = this.#groupRow(groupId);
+    const id = text(memberId).trim();
+    if (!id) return null;
+    const row = this.#db.prepare('SELECT * FROM group_members WHERE group_id = ? AND member_id = ?').get(group.id, id);
+    return row ? memberView(row, this.#memberNames(row.id)) : null;
+  }
+
+  /** Map member ids to their latest display names for mention resolution. */
+  async resolveMemberNames(groupId, memberIds) {
+    await this.ready();
+    const group = this.#groupRow(groupId);
+    const ids = [...new Set((Array.isArray(memberIds) ? memberIds : [])
+      .map((id) => text(id).trim()).filter(Boolean))].slice(0, 200);
+    if (ids.length === 0) return {};
+    const placeholders = ids.map(() => '?').join(',');
+    const rows = this.#db.prepare(`SELECT member_id, latest_name FROM group_members
+      WHERE group_id = ? AND member_id IN (${placeholders})`).all(group.id, ...ids);
+    const names = {};
+    for (const row of rows) {
+      if (row.latest_name) names[row.member_id] = row.latest_name;
+    }
+    return names;
+  }
+
+  /** Store a short manual remark/tags about one known member. */
+  async annotateMember(groupId, memberId, { remark, tags } = {}) {
+    await this.ready();
+    const group = this.#groupRow(groupId);
+    const id = text(memberId).trim();
+    const existing = id
+      ? this.#db.prepare('SELECT id FROM group_members WHERE group_id = ? AND member_id = ?').get(group.id, id)
+      : null;
+    if (!existing) throw invalid('成员不存在，无法写入备注。');
+    const patch = {};
+    if (remark !== undefined) {
+      if (typeof remark !== 'string' || remark.length > MEMBER_REMARK_MAX) {
+        throw invalid(`成员备注必须是不超过 ${MEMBER_REMARK_MAX} 字的文本。`);
+      }
+      patch.remark = remark.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+    }
+    if (tags !== undefined) {
+      if (!Array.isArray(tags) || tags.length > MEMBER_TAGS_MAX
+        || tags.some((tag) => typeof tag !== 'string' || !tag.trim() || tag.trim().length > MEMBER_TAG_MAX)) {
+        throw invalid(`成员标签最多 ${MEMBER_TAGS_MAX} 个，每个不超过 ${MEMBER_TAG_MAX} 字。`);
+      }
+      patch.tags = [...new Set(tags.map((tag) => tag.trim()))];
+    }
+    if (Object.keys(patch).length === 0) return this.memberProfile(groupId, id);
+    if (patch.remark !== undefined) this.#db.prepare('UPDATE group_members SET remark = ? WHERE id = ?').run(patch.remark, existing.id);
+    if (patch.tags !== undefined) this.#db.prepare('UPDATE group_members SET tags_json = ? WHERE id = ?').run(JSON.stringify(patch.tags), existing.id);
+    return this.memberProfile(groupId, id);
   }
 
   /**

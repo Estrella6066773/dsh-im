@@ -18,6 +18,8 @@ export const INJECTED_CONTEXT_TAGS = Object.freeze({
   replyClose: '</dsh_im_reply_to>',
   contextOpen: '<dsh_im_context>',
   contextClose: '</dsh_im_context>',
+  memberOpen: '<dsh_im_member>',
+  memberClose: '</dsh_im_member>',
 });
 
 /** Separator the producer joins prefix blocks with, and the splitter consumes. */

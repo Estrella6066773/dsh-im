@@ -2,7 +2,7 @@
   "name": "@xmanrui/dsh-im",
   "version": "5.14.1",
   "icon": "./assets/logo-plugin-message-link-gradient.webp",
-  "description": "把微信、飞书、企微、钉钉、QQ、Telegram、WhatsApp、Slack、Discord、Matrix接入DSH。 Connect Telegram, WhatsApp, Slack, Discord, Matrix, WeChat, Feishu, WeCom, DingTalk, and QQ to DSH.",
+  "description": "私人使用的仿真群友（基于 dsh-im 的私人分支）：会收集交互对象的信息，建议仅在私密群聊使用。 Private-use fork of dsh-im that collects information about interaction targets; use only in private group chats.",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -70,6 +70,8 @@
     "docs/client-integration.md",
     "docs/group-history.md",
     "docs/group-history.en.md",
+    "docs/private-use.md",
+    "docs/private-use.en.md",
     "docs/preset-workspaces.md",
     "LICENSE",
     "README.md",
